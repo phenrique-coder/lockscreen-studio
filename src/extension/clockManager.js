@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Lockscreen Studio - Clock & Date Display Manager
- * Responsible for managing clock styles, date formatting, and analog clock ticking timer.
+ * Responsible for managing clock styles, date formatting, wall-clock updates, and analog clock ticking timer.
  */
 
 import St from 'gi://St';
@@ -14,6 +14,15 @@ import { AnalogClock } from './analogClock.js';
 export class ClockManager {
     constructor() {
         this._clockTimerId = null;
+        this._wallClock = null;
+        this._wallClockSignalId = null;
+        this._interfaceSettings = null;
+
+        try {
+            this._interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+        } catch (e) {
+            // Fallback when the interface schema is unavailable
+        }
     }
 
     /**
@@ -130,13 +139,9 @@ export class ClockManager {
         const now = new Date();
 
         // Check 12-hour or 24-hour interface format
-        let is12h = false;
-        try {
-            const interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
-            is12h = interfaceSettings.get_string('clock-format') === '12h';
-        } catch (e) {
-            // Fallback
-        }
+        const is12h = this._interfaceSettings
+            ? this._interfaceSettings.get_string('clock-format') === '12h'
+            : false;
 
         let hours = now.getHours();
         const minutes = String(now.getMinutes()).padStart(2, '0');
@@ -209,7 +214,9 @@ export class ClockManager {
     }
 
     /**
-     * Check timer requirement and start/stop the 1-second interval appropriately.
+     * Configure the clock update source for the active style.
+     * Custom digital styles follow the clock wall-clock signal when available,
+     * while the analog clock and fallback path use the 1-second interval.
      *
      * @param {object} dialog - UnlockDialog instance
      * @param {Gio.Settings} settings - Extension GSettings
@@ -223,11 +230,47 @@ export class ClockManager {
         const clockVisible = settings.get_boolean(SETTINGS_KEYS.CLOCK_VISIBLE);
         const clockStyle = settings.get_string(SETTINGS_KEYS.CLOCK_STYLE) || CLOCK_STYLES.DEFAULT;
 
-        if (clockVisible && clockStyle === CLOCK_STYLES.ANALOG) {
-            this.startTimer(dialog, settings);
-        } else {
+        if (!clockVisible || clockStyle === CLOCK_STYLES.DEFAULT) {
+            this.disconnectWallClock();
             this.stopTimer();
+            return;
         }
+
+        if (clockStyle === CLOCK_STYLES.ANALOG) {
+            this.disconnectWallClock();
+            this.startTimer(dialog, settings);
+            return;
+        }
+
+        const wallClock = dialog._clock?._wallClock;
+        if (wallClock) {
+            this.stopTimer();
+            this.connectWallClock(wallClock, dialog, settings);
+        } else {
+            this.disconnectWallClock();
+            this.startTimer(dialog, settings);
+        }
+    }
+
+    connectWallClock(wallClock, dialog, settings) {
+        if (this._wallClock === wallClock && this._wallClockSignalId) {
+            return;
+        }
+
+        this.disconnectWallClock();
+
+        this._wallClock = wallClock;
+        this._wallClockSignalId = wallClock.connect('notify::clock', () => {
+            this.updateContent(dialog, settings);
+        });
+    }
+
+    disconnectWallClock() {
+        if (this._wallClock && this._wallClockSignalId) {
+            this._wallClock.disconnect(this._wallClockSignalId);
+        }
+        this._wallClock = null;
+        this._wallClockSignalId = null;
     }
 
     startTimer(dialog, settings) {
@@ -259,13 +302,9 @@ export class ClockManager {
      */
     cleanup(dialog) {
         this.stopTimer();
+        this.disconnectWallClock();
 
         if (dialog?._clock) {
-            if (dialog._clock._origUpdateClock) {
-                dialog._clock._updateClock = dialog._clock._origUpdateClock;
-                delete dialog._clock._origUpdateClock;
-            }
-
             if (dialog._clock._time) {
                 dialog._clock._time.visible = true;
                 dialog._clock._time.style = '';
@@ -281,5 +320,7 @@ export class ClockManager {
                 dialog._customClockContainer = null;
             }
         }
+
+        this._interfaceSettings = null;
     }
 }
