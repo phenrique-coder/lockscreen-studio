@@ -4,7 +4,7 @@
  *
  * Coordinates modular managers with single responsibilities:
  * - BackgroundManager: blur and brightness overlay
- * - ClockManager: clock formats, styles, date and analog clock ticking
+ * - ClockManager: clock formats, styles, date, wall-clock updates and analog clock ticking
  * - CustomTextManager: custom on-screen lock screen message
  * - AuthPromptManager: user icon, username, password and panel scaling
  */
@@ -46,20 +46,11 @@ export default class LockscreenStudioExtension extends Extension {
                 extension._dialogDestroyId = this.connect('destroy', () => {
                     extension._dialogDestroyId = null;
                     if (extension._activeDialog === this) {
-                        extension._clockManager.stopTimer();
+                        extension._clockManager?.stopTimer();
+                        extension._clockManager?.disconnectWallClock();
                         extension._activeDialog = null;
                     }
                 });
-
-                // Patch _updateClock on the instance to update custom clock content
-                if (this._clock && !this._clock._origUpdateClock) {
-                    this._clock._origUpdateClock = this._clock._updateClock;
-                    const clockInstance = this._clock;
-                    this._clock._updateClock = function() {
-                        clockInstance._origUpdateClock.apply(this, arguments);
-                        extension._clockManager.updateContent(extension._activeDialog, extension._settings);
-                    };
-                }
 
                 // Apply styles immediately
                 extension._applyDialogCustomizations(this);
@@ -113,19 +104,11 @@ export default class LockscreenStudioExtension extends Extension {
             this._dialogDestroyId = dialog.connect('destroy', () => {
                 extension._dialogDestroyId = null;
                 if (extension._activeDialog === dialog) {
-                    extension._clockManager.stopTimer();
+                    extension._clockManager?.stopTimer();
+                    extension._clockManager?.disconnectWallClock();
                     extension._activeDialog = null;
                 }
             });
-
-            // Patch instance _updateClock
-            if (dialog._clock && !dialog._clock._origUpdateClock) {
-                dialog._clock._origUpdateClock = dialog._clock._updateClock;
-                dialog._clock._updateClock = function() {
-                    dialog._clock._origUpdateClock.apply(this, arguments);
-                    extension._clockManager.updateContent(dialog, extension._settings);
-                };
-            }
 
             this._applyDialogCustomizations(dialog);
             dialog._updateBackgroundEffects();
